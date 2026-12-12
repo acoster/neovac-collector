@@ -64,7 +64,7 @@ data is only interesting over years.
 ```yaml
 services:
   neovac-collector:
-    image: ghcr.io/acoster/neovac-collector:latest
+    image: ghcr.io/acoster/neovac-collector:0.1.0
     restart: unless-stopped
     environment:
       NEOVAC_EMAIL: ${NEOVAC_EMAIL}
@@ -81,9 +81,15 @@ volumes:
 The container runs as `nobody` (65534). With a bind mount instead of a named
 volume, `chown 65534:65534` the host directory first.
 
-The image is built for amd64 and arm64 on every push to `main`. The
-repository is private, so pulling it needs a `docker login ghcr.io` with a
-token that has `read:packages`, unless the package is made public.
+Images are built for amd64 and arm64. Releases come from tags: pushing
+`v1.2.3` publishes `1.2.3`, `1.2`, `1` and `latest`. Every push to `main`
+also publishes `main`, for trying things out before a release.
+
+To release, tag a commit on `main` and push the tag:
+
+```sh
+git tag v0.1.1 && git push origin v0.1.1
+```
 
 ## Development
 
