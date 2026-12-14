@@ -19,6 +19,9 @@ class Fake:
         self.imported: list[str] = []
         self.logins = 0
         self.expire_session = False
+        # "prompt_login": the auth server shows its login page for prompt=login
+        # even with a session; "always": it never sends a session back.
+        self.login_page = None
         self.values = {
             "Water": [("2026-12-10", 527.4, False), ("2026-12-11", 441.17, False)],
             "Heating": [("2026-12-10", 22.32, False), ("2026-12-11", 16.59, True)],
@@ -59,7 +62,12 @@ def env(tmp_path):
 
         def do_GET(self):
             u = urlparse(self.path)
+            if u.path == "/auth/login":
+                return self.reply(200, {})
             if u.path == "/connect/authorize" and "idsrv=1" in (self.headers.get("Cookie") or ""):
+                prompt = parse_qs(u.query).get("prompt", [""])[0]
+                if fake.login_page == "always" or (fake.login_page == "prompt_login" and prompt == "login"):
+                    return self.reply(302, headers={"Location": "/auth/login?ReturnUrl=x"})
                 return self.reply(302, headers={"Location": f"{urls['me']}/signin-oidc?code=abc"})
             self.reply(400)
 
@@ -68,8 +76,11 @@ def env(tmp_path):
             return "session=ok" in (self.headers.get("Cookie") or "") and not fake.expire_session
 
         def do_POST(self):
-            if self.path.startswith("/connect/challenge"):
-                return self.reply(302, headers={"Location": f"{urls['auth']}/connect/authorize?client_id=x"})
+            u = urlparse(self.path)
+            if u.path == "/connect/challenge":
+                prompt = parse_qs(u.query)["prompt"][0]
+                location = f"{urls['auth']}/connect/authorize?client_id=x&prompt={prompt}"
+                return self.reply(302, headers={"Location": location})
             self.reply(404)
 
         def do_GET(self):
@@ -174,6 +185,21 @@ def test_wrong_password_is_reported(env):
     fake, cfg, client = env
     client.password = "wrong"
     with pytest.raises(nc.AuthError, match="WrongPassword"):
+        client.login()
+
+
+def test_recovers_when_the_auth_server_shows_its_login_page_again(env):
+    fake, cfg, client = env
+    fake.login_page = "prompt_login"
+    client.login()
+    assert client.logged_in
+    assert fake.logins == 1
+
+
+def test_reports_where_login_stopped_when_no_session_comes_back(env):
+    fake, cfg, client = env
+    fake.login_page = "always"
+    with pytest.raises(nc.AuthError, match=r"HTTP 200 on 127\.0\.0\.1:\d+/auth/login"):
         client.login()
 
 
