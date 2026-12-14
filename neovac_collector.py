@@ -48,6 +48,10 @@ class NeoVac:
        that authorize URL's path as redirectUrl.
     3. GET the authorize URL and follow the redirects back to myEnergy, which
        sets the session cookies.
+
+    The challenge asks for prompt=login, so the auth server can show its login
+    page at step 3 even though step 2 succeeded. A second challenge with
+    prompt=none then reuses the session step 2 made.
     """
 
     def __init__(
@@ -70,16 +74,7 @@ class NeoVac:
         s.cookies.clear()
         self.logged_in = False
 
-        r = s.post(
-            f"{self.myenergy_url}/connect/challenge",
-            params={"prompt": "login"},
-            headers={"Origin": self.myenergy_url, "Accept": "application/json, text/html"},
-            allow_redirects=False,
-            timeout=TIMEOUT,
-        )
-        authorize = r.headers.get("Location")
-        if not authorize:
-            raise AuthError(f"challenge answered {r.status_code} without a redirect")
+        authorize = self._challenge("login")
         u = urlparse(authorize)
         authorize_path = u.path + (f"?{u.query}" if u.query else "")
 
@@ -99,8 +94,40 @@ class NeoVac:
         redirect = _json_field(r, "redirectUrl")
         url = urljoin(self.auth_url, redirect if redirect and redirect != "/" else authorize_path)
 
+        landed = self._follow(url)
+        if not _same_host(landed, self.myenergy_url):
+            log.info("auth server showed %s after login, retrying with prompt=none", _where(landed))
+            landed = self._follow(self._challenge("none"))
+            if not _same_host(landed, self.myenergy_url):
+                raise AuthError(
+                    f"login stopped at HTTP 200 on {_where(landed)}: the auth server took the "
+                    "password but did not send a session back to myEnergy"
+                )
+
+        r = s.get(f"{self.myenergy_url}/api/v4/usageunits", headers={"Accept": "application/json"}, timeout=TIMEOUT)
+        if r.status_code != 200:
+            raise AuthError(f"logged in, but the API answered HTTP {r.status_code}")
+        self.logged_in = True
+        log.info("logged in to myEnergy")
+
+    def _challenge(self, prompt: str) -> str:
+        """Ask myEnergy where to authorize. Returns the authorize URL."""
+        r = self.session.post(
+            f"{self.myenergy_url}/connect/challenge",
+            params={"prompt": prompt},
+            headers={"Origin": self.myenergy_url, "Accept": "application/json, text/html"},
+            allow_redirects=False,
+            timeout=TIMEOUT,
+        )
+        location = r.headers.get("Location")
+        if not location:
+            raise AuthError(f"challenge answered {r.status_code} without a redirect")
+        return urljoin(self.myenergy_url, location)
+
+    def _follow(self, url: str) -> str:
+        """Follow redirects from url. Returns the URL of the page that answers 200."""
         for _ in range(15):
-            r = s.get(
+            r = self.session.get(
                 url,
                 allow_redirects=False,
                 headers={"Accept": "text/html,application/json"},
@@ -110,18 +137,10 @@ class NeoVac:
             if location and (r.status_code in REDIRECTS or r.status_code == 401):
                 url = urljoin(url, location)
                 continue
-            if r.status_code == 200 and _same_host(url, self.myenergy_url):
-                break
-            where = urlparse(url)
-            raise AuthError(f"login stopped at HTTP {r.status_code} on {where.netloc}{where.path}")
-        else:
-            raise AuthError("too many redirects during login")
-
-        r = s.get(f"{self.myenergy_url}/api/v4/usageunits", headers={"Accept": "application/json"}, timeout=TIMEOUT)
-        if r.status_code != 200:
-            raise AuthError(f"logged in, but the API answered HTTP {r.status_code}")
-        self.logged_in = True
-        log.info("logged in to myEnergy")
+            if r.status_code == 200:
+                return url
+            raise AuthError(f"login stopped at HTTP {r.status_code} on {_where(url)}")
+        raise AuthError("too many redirects during login")
 
     def get(self, path: str, params: dict | None = None):
         """GET an API path as JSON. None for 404. Logs in again once on 401."""
@@ -170,6 +189,11 @@ def _error_code(r: requests.Response) -> str:
 
 def _same_host(a: str, b: str) -> bool:
     return urlparse(a).netloc == urlparse(b).netloc
+
+
+def _where(url: str) -> str:
+    u = urlparse(url)
+    return f"{u.netloc}{u.path}"
 
 
 @dataclass(frozen=True)
