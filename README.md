@@ -64,7 +64,7 @@ data is only interesting over years.
 ```yaml
 services:
   neovac-collector:
-    image: ghcr.io/acoster/neovac-collector:0.1.0
+    image: ghcr.io/acoster/neovac-collector:0.1.1
     restart: unless-stopped
     environment:
       NEOVAC_EMAIL: ${NEOVAC_EMAIL}
