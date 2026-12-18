@@ -101,3 +101,7 @@ python -m pytest -q
 The tests run the collector against fake NeoVac, auth and VictoriaMetrics
 servers, including the login redirects, an expired session and a wrong
 password.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
